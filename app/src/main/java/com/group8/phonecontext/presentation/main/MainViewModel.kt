@@ -47,6 +47,7 @@ class MainViewModel(
     private var currentWindowStartMs: Long = System.currentTimeMillis()
     private var liveWindowCounter: Int = 0
     private var lastUiTelemetryUpdateMs: Long = 0L
+    private var lastAcceptedSensorTimestampNs: Long? = null
 
     private var sensorStreamJob: Job? = null
     private var windowTickerJob: Job? = null
@@ -367,8 +368,18 @@ class MainViewModel(
 
     private fun startSensorPipeline(rate: SamplingRateHz) {
         sensorStreamJob?.cancel()
+        lastAcceptedSensorTimestampNs = null
         sensorStreamJob = viewModelScope.launch {
             sensorRepository.observeSensorReadings(rate).collect { reading ->
+                val previousTimestampNs = lastAcceptedSensorTimestampNs
+                val targetIntervalNs = rate.samplingPeriodUs * 1_000L
+                if (previousTimestampNs != null &&
+                    reading.sensorTimestampNs - previousTimestampNs < targetIntervalNs
+                ) {
+                    return@collect
+                }
+                lastAcceptedSensorTimestampNs = reading.sensorTimestampNs
+
                 synchronized(windowBufferLock) {
                     currentWindowReadings.add(reading)
                 }
